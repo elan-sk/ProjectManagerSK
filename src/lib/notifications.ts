@@ -834,17 +834,46 @@ export function buildGroupAlertText(
 }
 
 let groupDigestRunning = false;
+// Día (local) en que ya se calcularon las alertas de vencidas de todo el equipo antes del envío al grupo.
+let deadlineSweepDay: string | null = null;
 
-// Un solo mensaje por grupo de WhatsApp con todas las alertas graves acumuladas, ordenadas por
-// proyecto y por tipo, mencionando a las personas de cada una. Llamado desde el poller
+// Antes del envío al grupo se calculan las alertas de agenda de TODAS las personas activas, así el
+// mensaje sale completo aunque alguien no haya abierto la app. checkDeadlineAlerts no repite lo ya
+// avisado hoy, así que correrlo de nuevo tras un reinicio no duplica nada.
+async function sweepDeadlineAlerts(todayKey: string) {
+  if (deadlineSweepDay === todayKey) return;
+  const users = await prisma.user.findMany({ where: { active: true, deletedAt: null }, select: { id: true } });
+  for (const u of users) await checkDeadlineAlerts(u.id);
+  deadlineSweepDay = todayKey;
+}
+
+// Grupos que ya recibieron su mensaje hoy. Solo cuentan los ítems realmente enviados: los obsoletos se
+// borran (no se marcan), para no confundirlos con un envío.
+async function groupsSentToday(now: Date) {
+  const todayKey = localDateKey(now);
+  const recent = await prisma.groupAlertItem.findMany({
+    where: { sentAt: { gte: new Date(now.getTime() - 36 * 3600_000) } },
+    select: { groupJid: true, sentAt: true },
+  });
+  return new Set(recent.filter((i) => localDateKey(i.sentAt!) === todayKey).map((i) => i.groupJid));
+}
+
+// Un solo mensaje por grupo de WhatsApp y por día con todas las alertas graves acumuladas, ordenadas
+// por proyecto y por tipo, mencionando a las personas de cada una. Llamado desde el poller
 // (scheduler.ts); lo que no se pueda enviar (WhatsApp caído) se reintenta cada minuto dentro de
-// la ventana. Cada alerta repetida (mismo tipo y tarea) se junta en una sola línea.
+// la ventana. Cada alerta repetida (mismo tipo y tarea) se junta en una sola línea. Lo que entra a la
+// cola después del envío del día espera al de mañana (antes salía un segundo mensaje con lo nuevo).
 export async function dispatchGroupAlertDigest() {
   if (groupDigestRunning) return;
   groupDigestRunning = true;
   try {
-    if (!(await inDigestWindow(new Date()))) return;
-    const items = await prisma.groupAlertItem.findMany({ where: { sentAt: null }, orderBy: { createdAt: "asc" } });
+    const now = new Date();
+    if (!(await inDigestWindow(now))) return;
+    await sweepDeadlineAlerts(localDateKey(now));
+    const alreadySent = await groupsSentToday(now);
+    const items = (await prisma.groupAlertItem.findMany({ where: { sentAt: null }, orderBy: { createdAt: "asc" } })).filter(
+      (i) => !alreadySent.has(i.groupJid)
+    );
     if (items.length === 0) return;
 
     const [tasks, projects] = await Promise.all([
@@ -857,7 +886,7 @@ export async function dispatchGroupAlertDigest() {
     const live = items.filter((i) => projectName.has(i.projectId) && (!i.taskId || groupAlertStillValid(i.type, statusOf.get(i.taskId))));
     const liveIds = new Set(live.map((i) => i.id));
     const obsoleteIds = items.filter((i) => !liveIds.has(i.id)).map((i) => i.id);
-    if (obsoleteIds.length) await prisma.groupAlertItem.updateMany({ where: { id: { in: obsoleteIds } }, data: { sentAt: new Date() } });
+    if (obsoleteIds.length) await prisma.groupAlertItem.deleteMany({ where: { id: { in: obsoleteIds } } });
 
     const users = await prisma.user.findMany({
       where: { id: { in: live.flatMap((i) => i.mentionUserIds.split(",").filter(Boolean)) }, phone: { not: null } },
