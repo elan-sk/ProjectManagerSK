@@ -271,13 +271,20 @@ async function connect() {
     default: makeWASocket,
     useMultiFileAuthState: loadAuthState,
     DisconnectReason,
+    fetchLatestWaWebVersion,
   } = await import("@whiskeysockets/baileys");
   const { state: authState, saveCreds } = await loadAuthState(AUTH_DIR);
   // Se detuvo o desvinculó mientras cargaba: no abrir un socket que vuelva a guardar la sesión.
   if (state.manualStop) return;
+  // WhatsApp rechaza (código 405) las versiones viejas de WhatsApp Web, y la que trae Baileys queda
+  // atrás (pasó el 2026-12-01). Se pide la vigente a web.whatsapp.com; si falla (no lanza error, solo
+  // isLatest=false), se usa la de la librería.
+  const waWeb = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  if (!waWeb?.isLatest) console.warn(`[whatsapp] no se pudo leer la versión vigente de WhatsApp Web; se usa la de Baileys`);
   const groupMeta = (state.groupMeta ??= new Map());
   const socket = makeWASocket({
     auth: authState,
+    ...(waWeb?.isLatest ? { version: waWeb.version } : {}),
     cachedGroupMetadata: async (jid) => {
       if (!groupMeta.has(jid)) {
         const meta = await socket.groupMetadata(jid).catch(() => undefined);
