@@ -7,6 +7,7 @@ import { HTML_SANDBOX } from "@/lib/htmlShell";
 import { ToolbarButton, toolbarButtonClass } from "@/components/ToolbarButton";
 import { CheckIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, TrashIcon, XIcon } from "@/components/icons";
 import { TaskLinkButton } from "@/components/TaskLinkButton";
+import { DocumentZoomControls, useDocumentZoom } from "@/components/DocumentZoom";
 
 export type PreviewFile = {
   id: string;
@@ -31,8 +32,9 @@ export function isPreviewable(mimeType: string) {
 }
 
 // Documento para el <iframe srcDoc> del Markdown. El .md puede traer HTML
-// crudo: por eso se muestra en un iframe con sandbox SIN allow-scripts ni
-// allow-same-origin (no ejecuta nada ni toca la app), en vez de sanitizar.
+// crudo: por eso se muestra en un iframe con sandbox SIN allow-scripts (no
+// ejecuta nada), en vez de sanitizar. Lleva allow-same-origin solo para que
+// el visor le aplique el zoom: sin scripts adentro, no puede tocar la app.
 // Los links abren en pestaña nueva (base target + allow-popups).
 function markdownDocument(html: string) {
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><base target="_blank"><style>
@@ -119,6 +121,8 @@ export function AttachmentPreviewModal({
   const [text, setText] = useState<string | null>(null);
   const [markdownDoc, setMarkdownDoc] = useState<string | null>(null);
   const [activeSheet, setActiveSheet] = useState(0);
+  // Zoom del documento (no de la app). El PDF usa el del visor del navegador.
+  const { zoom, zoomIn, zoomOut, reset: resetZoom, stageRef: zoomStageRef, frameRef: zoomFrameRef } = useDocumentZoom({ keyboard: file.mimeType !== PDF_MIME });
 
   useEffect(() => {
     if (isFrame) return; // el iframe se encarga solo
@@ -243,11 +247,17 @@ export function AttachmentPreviewModal({
     // casi toda la pantalla — un instructivo HTML se ve como una página, no como una ventanita en el medio.
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2" onClick={onClose}>
       <div className="absolute inset-0 bg-slate-900/60" />
-      <div className="relative flex h-[97vh] w-full max-w-[1600px] flex-col gap-2" onClick={(e) => e.stopPropagation()}>
+      <div ref={file.mimeType !== PDF_MIME ? zoomStageRef : undefined} className="relative flex h-[97vh] w-full max-w-[1600px] flex-col gap-2" onClick={(e) => e.stopPropagation()}>
         {/* Barra arriba, no abajo: mismo lugar y mismos iconos que el visor incrustado del checklist (StepAttachments). */}
         <div className="flex w-full flex-shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-2 py-1 shadow-sm">
           <span className="min-w-0 truncate pl-1 text-xs text-slate-700">{file.name}</span>
           <div className="flex flex-shrink-0 items-center gap-0.5">
+            {file.mimeType !== PDF_MIME && (
+              <>
+                <DocumentZoomControls zoom={zoom} zoomIn={zoomIn} zoomOut={zoomOut} reset={resetZoom} />
+                <span className="mx-0.5 h-4 w-px bg-slate-200" aria-hidden />
+              </>
+            )}
             {isHtml && (
               <>
                 <ToolbarButton icon={<ExpandIcon className="h-4 w-4" />} label="Pantalla completa del navegador" onClick={() => frameRef.current?.requestFullscreen?.()} />
@@ -272,7 +282,12 @@ export function AttachmentPreviewModal({
         </div>
 
         {isFrame && (
-          <iframe ref={frameRef} src={file.url} title={file.name} allowFullScreen sandbox={file.mimeType === HTML_MIME ? HTML_SANDBOX : undefined} className="min-h-0 flex-1 rounded-xl border-0 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.3)]" />
+          <iframe
+            ref={(el) => {
+              frameRef.current = el;
+              if (isHtml) zoomFrameRef(el);
+            }}
+            src={file.url} title={file.name} allowFullScreen sandbox={file.mimeType === HTML_MIME ? HTML_SANDBOX : undefined} className="min-h-0 flex-1 rounded-xl border-0 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.3)]" />
         )}
 
         {!isFrame && (
@@ -292,7 +307,7 @@ export function AttachmentPreviewModal({
 
             {currentSheet && (
               <div className="min-h-0 flex-1 overflow-auto">
-                <table className="min-w-full border-collapse text-xs">
+                <table className="min-w-full border-collapse text-xs" style={{ zoom: zoom }}>
                   <tbody>
                     {currentSheet.rows.map((row, ri) => (
                       <tr key={ri}>
@@ -312,16 +327,23 @@ export function AttachmentPreviewModal({
               <iframe
                 srcDoc={markdownDoc}
                 title={file.name}
-                sandbox="allow-popups allow-popups-to-escape-sandbox"
+                ref={zoomFrameRef}
+                sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                 className="min-h-0 w-full flex-1 border-0"
               />
             )}
 
             {text !== null && (
-              <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap wrap-break-word font-mono text-xs leading-relaxed text-slate-700">{text}</pre>
+              <div className="min-h-0 flex-1 overflow-auto">
+                <pre className="whitespace-pre-wrap wrap-break-word font-mono text-xs leading-relaxed text-slate-700" style={{ zoom: zoom }}>{text}</pre>
+              </div>
             )}
 
-            {file.mimeType === WORD_MIME && <div className="min-h-0 flex-1 overflow-auto" ref={containerRef} />}
+            {file.mimeType === WORD_MIME && (
+              <div className="min-h-0 flex-1 overflow-auto">
+                <div ref={containerRef} style={{ zoom: zoom }} />
+              </div>
+            )}
           </div>
         )}
       </div>

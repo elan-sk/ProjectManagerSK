@@ -12,6 +12,7 @@ import { pastedImageName, pickPastedImage } from "@/lib/pasteImage";
 import { useConfirm } from "@/components/Confirm";
 import { AttachmentPreviewModal } from "@/components/AttachmentPreviewModal";
 import { ToolbarButton } from "@/components/ToolbarButton";
+import { DocumentZoomControls, useDocumentZoom } from "@/components/DocumentZoom";
 import { ExpandIcon, TrashIcon } from "@/components/icons";
 import { HTML_SANDBOX } from "@/lib/htmlShell";
 import { HTML_MIME_TYPE } from "@/lib/attachments";
@@ -56,6 +57,8 @@ function HtmlEmbed({ file, canDelete, onDeleted }: { file: AttachmentGridItem; c
   // "Pantalla completa" abre el visor grande de la app (mismo de imágenes/documentos), no una pestaña
   // nueva del navegador — así no se pierde el acceso a las demás pestañas abiertas.
   const [showFull, setShowFull] = useState(false);
+  // Zoom del HTML incrustado (Ctrl + rueda adentro o los botones), sin agrandar la app.
+  const { zoom, zoomIn, zoomOut, reset: resetZoom, frameRef: zoomFrameRef } = useDocumentZoom();
   const src = `${file.url}${file.url.includes("?") ? "&" : "?"}pmskId=${encodeURIComponent(file.id)}`;
 
   useEffect(() => {
@@ -92,13 +95,15 @@ function HtmlEmbed({ file, canDelete, onDeleted }: { file: AttachmentGridItem; c
             </span>
           )}
           <div className="flex items-center gap-0.5">
+            <DocumentZoomControls zoom={zoom} zoomIn={zoomIn} zoomOut={zoomOut} reset={resetZoom} />
+            <span className="mx-0.5 h-4 w-px bg-slate-200" aria-hidden />
             <ToolbarButton icon={<ExpandIcon className="h-4 w-4" />} label="Pantalla completa" onClick={() => setShowFull(true)} />
             {canDelete && <ToolbarButton icon={<TrashIcon className="h-4 w-4" />} label="Eliminar" onClick={handleDelete} disabled={deleting} danger />}
           </div>
         </div>
       </div>
       {/* 45vh: deja asomar bien el siguiente paso, para que no parezca que la lista termina acá. */}
-      <iframe src={src} title={file.name} sandbox={HTML_SANDBOX} className="h-[45vh] w-full border-0 bg-white" />
+      <iframe ref={zoomFrameRef} src={src} title={file.name} sandbox={HTML_SANDBOX} className="h-[45vh] w-full border-0 bg-white" />
       {showFull && (
         <AttachmentPreviewModal
           file={file}
